@@ -1,0 +1,32 @@
+name: synthetic-check
+
+# Scheduled synthetic check on the deployed Hermes inference gateway
+# (Qodo Hackathon Day 20). Runs every 15 minutes and on demand.
+# On failure it opens a GitHub issue, which notifies the repo owner
+# by email — that is the alert route.
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Synthetic check (Hermes gateway + dashboard)
+        run: python3 scripts/synthetic_check.py
+      - name: Alert on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue create --title "SYNTHETIC CHECK FAILED - Hermes gateway $(date -u +%Y-%m-%dT%H:%M:%SZ)" --label synthetic-check-failure --body "Scheduled synthetic check failed. Run: $RUN_URL"
