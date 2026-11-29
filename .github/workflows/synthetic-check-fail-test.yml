@@ -1,0 +1,30 @@
+name: synthetic-check-fail-test (TEMPORARY)
+
+# TEMPORARY controlled-failure test for the Day 20 monitor.
+# Same alert route as the scheduled check, but with a deliberately
+# unmet assertion (expects HTTP 200 where the gateway returns 302).
+# Dispatch once to prove the alert fires, then DELETE this file.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Deliberately unmet assertion (expect HTTP 200, gateway returns 302)
+        run: python3 scripts/synthetic_check.py --expect-200
+      - name: Alert on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue create --title "SYNTHETIC CHECK FAILED (controlled test) - Hermes gateway $(date -u +%Y-%m-%dT%H:%M:%SZ)" --label synthetic-check-failure --body "Controlled failure test of the synthetic monitor (deliberately unmet assertion: expected HTTP 200, gateway returns 302). Run: $RUN_URL"
