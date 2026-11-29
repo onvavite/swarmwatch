@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 
 from .schema import Event
 
-MIN_AGENTS = 4
+MIN_AGENTS = 2
 MIN_EVENTS = 4
 
 
