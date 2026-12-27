@@ -4,7 +4,12 @@
 What it checks (a real user capability, not a homepage ping):
 - the gateway (port 9119) answers and its auth gate is intact:
   HTTP 302 redirecting to /login
-- the dashboard (port 9120) answers the same way
+- the dashboard (port 9120) answers with its public login shell:
+  HTTP 200 carrying the exact "<title>Hermes</title>" marker, never a
+  bare 200. Verified 2026-12-27: the webapp listens on loopback only,
+  the hosting proxy exposes that shell, and every data API behind it
+  answers 401 unauthenticated, so the shell is a login page, not an
+  unauthenticated interface.
 
 Transient failures are retried: network errors, HTTP 409 (the hosting
 platform's machine cooldown) and HTTP 5xx get up to 3 attempts with a
@@ -29,9 +34,11 @@ import sys
 import time
 import urllib.parse
 
+# (name, url, expected status, required body marker or None)
 CHECKS = [
-    ("gateway", "https://9119-agqy3wtbcjfymh75rvqw5wz3dq.instabox.tech/"),
-    ("dashboard", "https://9120-agqy3wtbcjfymh75rvqw5wz3dq.instabox.tech/"),
+    ("gateway", "https://9119-agqy3wtbcjfymh75rvqw5wz3dq.instabox.tech/", 302, None),
+    ("dashboard", "https://9120-agqy3wtbcjfymh75rvqw5wz3dq.instabox.tech/", 200,
+     "<title>Hermes</title>"),
 ]
 
 MAX_ATTEMPTS = 3
@@ -39,7 +46,7 @@ BACKOFF_SECONDS = (1, 3)  # waited before attempts 2 and 3
 
 
 def fetch(url, timeout=15):
-    """One GET, no redirect following. Returns (status, location)."""
+    """One GET, no redirect following. Returns (status, location, body)."""
     parts = urllib.parse.urlparse(url)
     conn = http.client.HTTPSConnection(parts.hostname, timeout=timeout)
     try:
@@ -47,16 +54,19 @@ def fetch(url, timeout=15):
         resp = conn.getresponse()
         status = resp.status
         location = resp.getheader("Location") or ""
-        resp.read()
-        return status, location
+        body = resp.read(65536).decode("utf-8", "replace")
+        return status, location, body
     finally:
         conn.close()
 
 
-def evaluate(status, location, expect):
+def evaluate(status, location, expect, body="", marker=None):
     if expect == 302:
         return status == 302 and location.startswith("/login")
-    return status == expect
+    if status != expect:
+        return False
+    # A 200 is only a pass with its exact content marker, never bare.
+    return marker is None or marker in body
 
 
 def is_retryable_status(status):
@@ -70,12 +80,14 @@ def describe(status):
     return f"HTTP {status}"
 
 
-def check(name, url, expect, fetch_fn=fetch, sleep_fn=time.sleep, out=print):
+def check(name, url, expect, marker=None, fetch_fn=fetch, sleep_fn=time.sleep, out=print):
     """Check one target with retries on transient failures only."""
     for attempt in range(1, MAX_ATTEMPTS + 1):
         last = attempt == MAX_ATTEMPTS
         try:
-            status, location = fetch_fn(url)
+            result = fetch_fn(url)
+            status, location = result[0], result[1]
+            body = result[2] if len(result) > 2 else ""
         except (OSError, http.client.HTTPException) as exc:
             reason = f"network error: {type(exc).__name__}: {exc}"
             if last:
@@ -87,7 +99,7 @@ def check(name, url, expect, fetch_fn=fetch, sleep_fn=time.sleep, out=print):
             sleep_fn(BACKOFF_SECONDS[attempt - 1])
             continue
 
-        ok = evaluate(status, location, expect)
+        ok = evaluate(status, location, expect, body, marker)
         if ok:
             out(f"{name}: {url} -> {describe(status)} "
                 f"Location: {location or '-'} [PASS]")
@@ -105,8 +117,12 @@ def check(name, url, expect, fetch_fn=fetch, sleep_fn=time.sleep, out=print):
 
 
 def main():
-    expect = 200 if "--expect-200" in sys.argv else 302
-    results = [check(name, url, expect) for name, url in CHECKS]
+    deliberate_failure = "--expect-200" in sys.argv
+    results = []
+    for name, url, expect, marker in CHECKS:
+        if deliberate_failure and name == "gateway":
+            expect, marker = 200, None
+        results.append(check(name, url, expect, marker))
     print("SYNTHETIC CHECK: " + ("PASS" if all(results) else "FAIL"))
     return 0 if all(results) else 1
 

@@ -96,6 +96,29 @@ class CheckTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(len(calls), 1)
 
+    def test_dashboard_200_with_marker_passes(self):
+        fetch, calls = scripted_fetch([(200, "", "<title>Hermes</title>")])
+        lines = []
+        ok = synthetic_check.check(
+            "dashboard", "https://example.invalid/", 200,
+            marker="<title>Hermes</title>",
+            fetch_fn=fetch, sleep_fn=lambda s: None, out=lines.append,
+        )
+        self.assertTrue(ok)
+        self.assertIn("[PASS]", lines[-1])
+
+    def test_dashboard_bare_200_without_marker_fails(self):
+        fetch, calls = scripted_fetch([(200, "", "<title>Other</title>")])
+        lines = []
+        ok = synthetic_check.check(
+            "dashboard", "https://example.invalid/", 200,
+            marker="<title>Hermes</title>",
+            fetch_fn=fetch, sleep_fn=lambda s: None, out=lines.append,
+        )
+        self.assertFalse(ok)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("[FAIL]", lines[-1])
+
     def test_expect_200_mode_unchanged(self):
         ok, calls, sleeps, lines = self.run_check([(302, "/login")], expect=200)
         self.assertFalse(ok)
